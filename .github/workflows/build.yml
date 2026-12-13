@@ -75,8 +75,8 @@ jobs:
         run: |
           Set-Content -Path version.txt -Value $env:BUILD_NUMBER -NoNewline -Encoding ascii
           Set-Content -Path bundle/tv-version.txt -Value $env:BUILD_NUMBER -NoNewline -Encoding ascii
-          pip install pyinstaller
-          pyinstaller --onefile --console --name Travcast --icon build/travcast.ico --add-data "web;web" --add-data "version.txt;." server.py
+          pip install pyinstaller pystray pillow
+          pyinstaller --onefile --noconsole --name Travcast --icon build/travcast.ico --add-data "web;web" --add-data "version.txt;." --add-data "build/travcast.ico;." --hidden-import pystray._win32 server.py
           if (-not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" build/travcast.iss
           Copy-Item out/TravcastSetup.exe "$env:GITHUB_WORKSPACE/"
