@@ -1,0 +1,89 @@
+name: Build Travcast
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  BUILD_NUMBER: ${{ github.run_number }}
+
+jobs:
+  tv:
+    name: TV app
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: unzip -q travcast-source.zip -d src
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Build TV app
+        working-directory: src/tv
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --stacktrace
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/Travcast-TV.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tv-app
+          path: Travcast-TV.apk
+
+  windows:
+    name: Windows app
+    needs: tv
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: Expand-Archive travcast-source.zip -DestinationPath src
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: tv-app
+          path: src/pc/bundle
+      - name: Get ffmpeg
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip -OutFile ff.zip
+          Expand-Archive ff.zip -DestinationPath ff
+          Get-ChildItem ff -Recurse -Include ffmpeg.exe,ffprobe.exe | Copy-Item -Destination src/pc/bundle
+      - name: Build Travcast.exe and the installer
+        shell: pwsh
+        working-directory: src/pc
+        run: |
+          Set-Content -Path version.txt -Value $env:BUILD_NUMBER -NoNewline -Encoding ascii
+          Set-Content -Path bundle/tv-version.txt -Value $env:BUILD_NUMBER -NoNewline -Encoding ascii
+          pip install pyinstaller
+          pyinstaller --onefile --console --name Travcast --icon build/travcast.ico --add-data "web;web" --add-data "version.txt;." server.py
+          if (-not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" build/travcast.iss
+          Copy-Item out/TravcastSetup.exe "$env:GITHUB_WORKSPACE/"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: TravcastSetup.exe
+
+  release:
+    name: Publish
+    needs: [tv, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v${BUILD_NUMBER}" out/TravcastSetup.exe out/Travcast-TV.apk \
+            --repo "$GITHUB_REPOSITORY" --title "Travcast build ${BUILD_NUMBER}" \
+            --notes "Built automatically. Travcast on your PC installs this by itself." --latest
